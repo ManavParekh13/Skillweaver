@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../utils/api.js';
-import axios from 'axios'; // You were missing this import
+import axios from 'axios';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import './Dashboard.css';
@@ -86,19 +86,15 @@ function DashboardPage() {
 
   // --- Full Filtering Logic ---
   const filteredOfferings = offerings.filter(offering => {
-    // 1. Filter by Skill
     if (searchSkill && offering.skill !== searchSkill) {
       return false;
     }
-    // 2. Filter by Location
     if (searchLocation && offering.user.location !== searchLocation) {
       return false;
     }
-    // 3. Filter by Level
     if (searchLevel && offering.level !== searchLevel) {
       return false;
     }
-    // 4. Filter by User
     const userTerm = searchUser.toLowerCase();
     if (userTerm && !offering.user.username.toLowerCase().includes(userTerm)) {
       return false;
@@ -120,7 +116,6 @@ function DashboardPage() {
         <p>Discover amazing skills shared by our community members.</p>
       </div>
 
-      {/* --- Functional Filter Bar --- */}
       <div className="filter-bar">
         {/* --- Skill Dropdown --- */}
         <select 
