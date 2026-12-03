@@ -1,44 +1,31 @@
 // api/routes/matches.js
-
 const express = require('express');
+const auth = require('../middleware/auth');
+const User = require('../models/User');
+const { rankMatches } = require('../lib/matching');
+
 const router = express.Router();
-const auth = require('../middleware/auth'); // Our auth middleware
-const User = require('../models/User'); // Our User model
 
 /**
- * @route   GET /api/matches
- * @desc    Get all users who can teach a skill the current user wants to learn
- * @access  Private
+ * GET /api/matches  (private)
+ * Users who teach at least one skill you want to learn, best match first.
+ * Each user carries `match: { theyTeachMe, iTeachThem, mutual, score }`.
  */
 router.get('/', auth, async (req, res) => {
-  try {
-    // 1. Get the current user's profile
-    // We only need the 'skillsToLearn' field
-    const currentUser = await User.findById(req.user.id).select('skillsToLearn');
+  const me = await User.findById(req.user.id).select('skillsToLearn skillsToTeach').lean();
+  if (!me) return res.status(404).json({ msg: 'User not found' });
 
-    if (!currentUser) {
-      return res.status(404).json({ msg: 'User not found' });
-    }
+  if (!me.skillsToLearn || me.skillsToLearn.length === 0) return res.json([]);
 
-    // 2. Get the array of skills the user wants to learn
-    const skillsToLearn = currentUser.skillsToLearn;
+  const candidates = await User.find({
+    _id: { $ne: me._id },
+    'skillsToTeach.skill': { $in: me.skillsToLearn },
+  })
+    .select('-password -email')
+    .lean();
 
-    // 3. Find all *other* users...
-    const matches = await User.find({
-      // ...who are NOT the current user
-      _id: { $ne: req.user.id }, 
-      
-      "skillsToTeach.skill": { $in: skillsToLearn }
-      
-    }).select('-password'); // Don't return their passwords!
-
-    // 4. Return the list of matched users
-    res.json(matches);
-
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
+  const ranked = rankMatches(me, candidates).map(({ user, match }) => ({ ...user, match }));
+  return res.json(ranked);
 });
 
 module.exports = router;

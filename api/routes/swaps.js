@@ -1,152 +1,84 @@
 // api/routes/swaps.js
-
+// HTTP layer only: load data, ask lib/swapRules what is allowed, save.
 const express = require('express');
-const router = express.Router();
-const auth = require('../middleware/auth'); 
+const mongoose = require('mongoose');
+const auth = require('../middleware/auth');
 const Swap = require('../models/Swap');
+const User = require('../models/User');
+const { applyTransition, validateSwapRequest, OPEN_STATUSES } = require('../lib/swapRules');
 
-// --- POST /api/swaps ---
-// (This is your existing code, it is correct)
+const router = express.Router();
+
+const populated = (query) => query.populate('requester', 'username').populate('provider', 'username');
+
+/**
+ * POST /api/swaps  (private)
+ * Body: { providerId, skillRequested, skillOffered }
+ */
 router.post('/', auth, async (req, res) => {
-  try {
-    const { providerId, skillRequested, skillOffered } = req.body;
-    
-    const newSwap = new Swap({
-      requester: req.user.id,
-      provider: providerId,
-      skillRequested,
-      skillOffered,
-      status: 'pending'
-    });
+  const { providerId, skillRequested, skillOffered } = req.body || {};
 
-    await newSwap.save();
-    
-    // Populate the new swap before sending it back
-    const populatedSwap = await Swap.findById(newSwap._id)
-      .populate('requester', 'username')
-      .populate('provider', 'username');
-      
-    res.status(201).json(populatedSwap);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
+  const provider = mongoose.isValidObjectId(providerId)
+    ? await User.findById(providerId).select('skillsToTeach').lean()
+    : null;
+
+  const existingSwaps = provider
+    ? await Swap.find({
+        requester: req.user.id,
+        provider: provider._id,
+        status: { $in: OPEN_STATUSES },
+      }).lean()
+    : [];
+
+  const decision = validateSwapRequest({
+    requesterId: req.user.id,
+    provider,
+    skillRequested,
+    skillOffered,
+    existingSwaps,
+  });
+  if (!decision.ok) return res.status(decision.code).json({ msg: decision.msg });
+
+  const swap = await Swap.create(decision.swap);
+  return res.status(201).json(await populated(Swap.findById(swap._id)));
 });
 
-// --- GET /api/swaps/me ---
-// (This is your existing code, it is correct)
+/**
+ * GET /api/swaps/me  (private)
+ * Every swap you are part of, newest first.
+ */
 router.get('/me', auth, async (req, res) => {
-  try {
-    const swaps = await Swap.find({
-      $or: [{ requester: req.user.id }, { provider: req.user.id }]
-    })
-    .populate('requester', 'username') 
-    .populate('provider', 'username')
-    .sort({ createdAt: -1 }); // <-- Added sort to show newest first
-
-    res.json(swaps);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
+  const swaps = await populated(
+    Swap.find({ $or: [{ requester: req.user.id }, { provider: req.user.id }] })
+  ).sort({ createdAt: -1 });
+  return res.json(swaps);
 });
 
-// --- NEW ---
-// --- PUT /api/swaps/:id/accept ---
-router.put('/:id/accept', auth, async (req, res) => {
-  try {
-    let swap = await Swap.findById(req.params.id);
+// PUT /api/swaps/:id/accept | /reject | /complete  (private)
+const ROUTE_ACTIONS = { accept: 'accept', reject: 'decline', complete: 'complete' };
+
+for (const [path, action] of Object.entries(ROUTE_ACTIONS)) {
+  router.put(`/:id/${path}`, auth, async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ msg: 'Swap not found' });
+    }
+    const swap = await Swap.findById(req.params.id);
     if (!swap) return res.status(404).json({ msg: 'Swap not found' });
 
-    // Security check: Only the provider can accept a swap
-    if (swap.provider.toString() !== req.user.id) {
-      return res.status(401).json({ msg: 'User not authorized' });
-    }
-    
-    // Check if swap is still pending
-    if (swap.status !== 'pending') {
-      return res.status(400).json({ msg: 'Swap is no longer pending' });
-    }
+    const decision = applyTransition(swap, action, req.user.id);
+    if (!decision.ok) return res.status(decision.code).json({ msg: decision.msg });
 
-    swap.status = 'accepted';
-    await swap.save();
-    
-    // Re-populate to send full data back to frontend
-    swap = await Swap.findById(req.params.id)
-      .populate('requester', 'username')
-      .populate('provider', 'username');
-      
-    res.json(swap);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
-});
-
-// --- NEW ---
-// --- PUT /api/swaps/:id/reject ---
-router.put('/:id/reject', auth, async (req, res) => {
-  try {
-    let swap = await Swap.findById(req.params.id);
-    if (!swap) return res.status(404).json({ msg: 'Swap not found' });
-
-    // Security check: Only the provider can reject a swap
-    if (swap.provider.toString() !== req.user.id) {
-      return res.status(401).json({ msg: 'User not authorized' });
-    }
-    
-    // Check if swap is still pending
-    if (swap.status !== 'pending') {
-      return res.status(400).json({ msg: 'Swap is no longer pending' });
-    }
-
-    swap.status = 'declined'; // Use 'declined' from your model
-    await swap.save();
-    
-    swap = await Swap.findById(req.params.id)
-      .populate('requester', 'username')
-      .populate('provider', 'username');
-      
-    res.json(swap);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
-});
-
-
-// --- PUT /api/swaps/:id/complete ---
-// (This is your existing code, it is correct)
-router.put('/:id/complete', auth, async (req, res) => {
-  try {
-    let swap = await Swap.findById(req.params.id);
-    if (!swap) return res.status(404).json({ msg: 'Swap not found' });
-
-    // Security check: Either user can mark as complete
-    if (
-      swap.requester.toString() !== req.user.id &&
-      swap.provider.toString() !== req.user.id
-    ) {
-      return res.status(401).json({ msg: 'User not authorized' });
-    }
-    
-    // Check if swap is 'accepted'
-    if (swap.status !== 'accepted') {
-      return res.status(400).json({ msg: 'Only accepted swaps can be completed' });
-    }
-
-    swap.status = 'completed';
-    await swap.save();
-    
-    swap = await Swap.findById(req.params.id)
-      .populate('requester', 'username')
-      .populate('provider', 'username');
-      
-    res.json(swap);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
-});
+    // Conditional update: if two requests race, only the first one moves the status.
+    const updated = await populated(
+      Swap.findOneAndUpdate(
+        { _id: swap._id, status: swap.status },
+        { $set: { status: decision.status } },
+        { new: true }
+      )
+    );
+    if (!updated) return res.status(409).json({ msg: 'Swap changed meanwhile; reload and try again' });
+    return res.json(updated);
+  });
+}
 
 module.exports = router;
