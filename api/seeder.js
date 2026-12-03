@@ -1,84 +1,101 @@
 // api/seeder.js
-
+// Fills the database with FAKE users (faker), never real people's data.
+//
+//   npm run seed -- --yes            wipe users and swaps, then insert 100 fake users + 2 demo logins
+//
+// The --yes flag is required because this deletes every user and swap in the target database.
+// Demo logins: demo1@example.com and demo2@example.com. Their password (and every fake user's) is
+// SEED_PASSWORD if set, otherwise "password123", which is public, so only use it for demo data.
+require('dotenv').config({ quiet: true });
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-require('dotenv').config(); // To get our MONGO_URI
-const { faker } = require('@faker-js/faker'); // To generate fake data
+const { faker } = require('@faker-js/faker');
 
-// Import our models and DB connection
 const connectDB = require('./config/db');
 const User = require('./models/User');
+const Swap = require('./models/Swap');
 
-// --- Helper Data ---
-const sampleSkills = [
-  'React', 'JavaScript', 'Node.js', 'Python', 'Guitar', 'Piano', 
-  'Cooking', 'Baking', 'Photography', 'Graphic Design', 'Spanish', 
-  'French', 'Yoga', 'Public Speaking', 'Marketing', 'SEO', 
-  'Project Management', 'Data Analysis'
+const SKILLS = [
+  'React', 'JavaScript', 'Node.js', 'Python', 'Guitar', 'Piano',
+  'Cooking', 'Baking', 'Photography', 'Graphic Design', 'Spanish',
+  'French', 'Yoga', 'Public Speaking', 'Marketing', 'SEO',
+  'Project Management', 'Data Analysis',
 ];
-const levels = ['Beginner', 'Intermediate', 'Expert'];
-const sampleLocations = ['Mumbai', 'Delhi', 'Bangalore', 'Chennai', 'Kolkata'];
+const LEVELS = ['Beginner', 'Intermediate', 'Expert'];
+const LOCATIONS = ['Mumbai', 'Delhi', 'Bangalore', 'Chennai', 'Kolkata'];
+const FAKE_USER_COUNT = 100;
 
-function getRandomSubset(array, size) {
-  const shuffled = array.sort(() => 0.5 - Math.random());
-  return shuffled.slice(0, Math.floor(Math.random() * size) + 1);
+function someSkills(max) {
+  return faker.helpers.arrayElements(SKILLS, { min: 1, max });
 }
 
-// --- The Main Seeder Function ---
-const seedDB = async () => {
-  try {
-    await connectDB();
-    console.log('MongoDB Connected for seeding...');
-
-    await User.deleteMany({});
-    console.log('Existing users cleared...');
-
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash('password123', salt);
-    console.log('Hashed password created for all users (password123)');
-
-    // --- THIS IS THE NEW LOGIC ---
-    const users = [];
-    for (let i = 0; i < 100; i++) {
-      
-      const skillsToTeach = [];
-      const skillNames = getRandomSubset(sampleSkills, 4); 
-      
-      for (const skillName of skillNames) {
-        skillsToTeach.push({
-          skill: skillName,
-          level: levels[Math.floor(Math.random() * levels.length)]
-        });
-      }
-      
-      const user = new User({
-        username: faker.person.fullName(),
-        email: faker.internet.email().toLowerCase(),
-        password: hashedPassword,
-        bio: faker.lorem.paragraph(),
-        // --- 2. THIS IS THE CHANGE ---
-        location: sampleLocations[Math.floor(Math.random() * sampleLocations.length)],
-        // --------------------------
-        skillsToTeach: skillsToTeach, 
-        skillsToLearn: getRandomSubset(sampleSkills, 3), 
-      });
-      users.push(user);
-    }
-    // --- END OF NEW LOGIC ---
-
-    await User.insertMany(users);
-    
-    console.log('-------------------------');
-    console.log('Database successfully seeded with 100 users!');
-    console.log('-------------------------');
-
-  } catch (err) {
-    console.error(err.message);
+async function seed() {
+  if (!process.argv.includes('--yes')) {
+    console.error('This deletes ALL users and swaps in the database in MONGO_URI.');
+    console.error('Run again with: npm run seed -- --yes');
     process.exit(1);
-  } finally {
-    await mongoose.disconnect();
-    console.log('MongoDB Disconnected.');
   }
-};
+  if (!process.env.MONGO_URI) {
+    console.error('MONGO_URI is missing. Copy .env.example to .env and fill it in.');
+    process.exit(1);
+  }
 
-seedDB();
+  await connectDB(process.env.MONGO_URI);
+
+  await Promise.all([User.deleteMany({}), Swap.deleteMany({})]);
+  console.log('Cleared users and swaps');
+
+  const password = await bcrypt.hash(process.env.SEED_PASSWORD || 'password123', 10);
+
+  const usedNames = new Set();
+  const users = [];
+  for (let i = 0; i < FAKE_USER_COUNT; i++) {
+    let username = faker.person.fullName();
+    while (usedNames.has(username)) username = `${faker.person.fullName()} ${i}`;
+    usedNames.add(username);
+
+    users.push({
+      username,
+      email: `user${i + 1}@example.com`,
+      password,
+      bio: faker.lorem.sentences(2),
+      location: faker.helpers.arrayElement(LOCATIONS),
+      skillsToTeach: someSkills(4).map((skill) => ({ skill, level: faker.helpers.arrayElement(LEVELS) })),
+      skillsToLearn: someSkills(3),
+    });
+  }
+
+  users.push(
+    {
+      username: 'Demo Teacher',
+      email: 'demo1@example.com',
+      password,
+      bio: 'Demo account. Teaches React and Guitar, wants to learn Spanish.',
+      location: 'Mumbai',
+      skillsToTeach: [
+        { skill: 'React', level: 'Expert' },
+        { skill: 'Guitar', level: 'Intermediate' },
+      ],
+      skillsToLearn: ['Spanish'],
+    },
+    {
+      username: 'Demo Learner',
+      email: 'demo2@example.com',
+      password,
+      bio: 'Demo account. Teaches Spanish, wants to learn React.',
+      location: 'Delhi',
+      skillsToTeach: [{ skill: 'Spanish', level: 'Expert' }],
+      skillsToLearn: ['React'],
+    }
+  );
+
+  await User.insertMany(users);
+  console.log(`Seeded ${users.length} fake users (including demo1@example.com and demo2@example.com)`);
+}
+
+seed()
+  .catch((err) => {
+    console.error(`Seeding failed: ${err.message}`);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoose.disconnect());
