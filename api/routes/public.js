@@ -1,27 +1,18 @@
 // api/routes/public.js
-
 const express = require('express');
-const router = express.Router();
 const User = require('../models/User');
 
+const router = express.Router();
+
 /**
- * @route   GET /api/public/users
- * @desc    Get all users who have at least one skill to teach
- * @access  Public
+ * GET /api/public/users  (public)
+ * Users who teach at least one skill. Email and password are never included.
  */
 router.get('/users', async (req, res) => {
-  try {
-    const users = await User.find({
-      // Find users where the 'skillsToTeach' array 
-      // exists and is not empty.
-      skillsToTeach: { $exists: true, $not: { $size: 0 } }
-    }).select('-password'); // Exclude passwords
-
-    res.json(users);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
+  const users = await User.find({ skillsToTeach: { $exists: true, $not: { $size: 0 } } })
+    .select('username bio location skillsToTeach skillsToLearn createdAt')
+    .lean();
+  return res.json(users);
 });
 
 module.exports = router;

@@ -1,64 +1,74 @@
 // api/routes/profile.js
-
 const express = require('express');
+const auth = require('../middleware/auth');
+const User = require('../models/User');
+
 const router = express.Router();
-const auth = require('../middleware/auth'); // Our auth middleware
-const User = require('../models/User'); // Our User model
 
-/**
- * @route   GET /api/profile/me
- * @desc    Get current user's profile
- * @access  Private
- */
-router.get('/me', auth, async (req, res) => {
-  // 'auth' is the middleware. If the token is valid, req.user will be populated.
-  try {
-    // req.user.id comes from the middleware decoding the token
-    // We find the user but exclude the password from being returned
-    const user = await User.findById(req.user.id).select('-password');
-    
-    if (!user) {
-      return res.status(404).json({ msg: 'User not found' });
-    }
-    
-    res.json(user);
+const LEVELS = ['Beginner', 'Intermediate', 'Expert'];
+const MAX_BIO = 1000;
+const MAX_SKILLS = 30;
 
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
+/** Validate and normalise a profile update. Returns { fields } or { error }. */
+function parseProfileUpdate(body) {
+  const fields = {};
+  const { bio, location, skillsToTeach, skillsToLearn } = body || {};
+
+  if (bio !== undefined) {
+    if (typeof bio !== 'string' || bio.length > MAX_BIO) return { error: `bio must be text up to ${MAX_BIO} characters` };
+    fields.bio = bio;
   }
+  if (location !== undefined) {
+    if (typeof location !== 'string' || location.length > 100) return { error: 'location must be text up to 100 characters' };
+    fields.location = location.trim();
+  }
+  if (skillsToTeach !== undefined) {
+    if (!Array.isArray(skillsToTeach) || skillsToTeach.length > MAX_SKILLS) {
+      return { error: `skillsToTeach must be a list of at most ${MAX_SKILLS} skills` };
+    }
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of skillsToTeach) {
+      const skill = item && typeof item.skill === 'string' ? item.skill.trim() : '';
+      const level = item && item.level !== undefined ? item.level : 'Beginner';
+      if (!skill) return { error: 'Every skill to teach needs a name' };
+      if (!LEVELS.includes(level)) return { error: `level must be one of ${LEVELS.join(', ')}` };
+      if (seen.has(skill.toLowerCase())) continue;
+      seen.add(skill.toLowerCase());
+      cleaned.push({ skill, level });
+    }
+    fields.skillsToTeach = cleaned;
+  }
+  if (skillsToLearn !== undefined) {
+    if (!Array.isArray(skillsToLearn) || skillsToLearn.length > MAX_SKILLS) {
+      return { error: `skillsToLearn must be a list of at most ${MAX_SKILLS} skills` };
+    }
+    if (!skillsToLearn.every((s) => typeof s === 'string' && s.trim())) {
+      return { error: 'skillsToLearn must contain skill names' };
+    }
+    fields.skillsToLearn = [...new Set(skillsToLearn.map((s) => s.trim()))];
+  }
+  return { fields };
+}
+
+/** GET /api/profile/me  (private) */
+router.get('/me', auth, async (req, res) => {
+  const user = await User.findById(req.user.id).select('-password');
+  if (!user) return res.status(404).json({ msg: 'User not found' });
+  return res.json(user);
 });
 
-/**
- * @route   PUT /api/profile/me
- * @desc    Update current user's profile
- * @access  Private
- */
+/** PUT /api/profile/me  (private). Body: any of { bio, location, skillsToTeach, skillsToLearn } */
 router.put('/me', auth, async (req, res) => {
-  // Get the new data from the request body
-  const { bio, skillsToTeach, skillsToLearn } = req.body;
+  const { fields, error } = parseProfileUpdate(req.body);
+  if (error) return res.status(400).json({ msg: error });
 
-  // Build the profile fields object
-  const profileFields = {};
-  if (bio !== undefined) profileFields.bio = bio;
-  if (skillsToTeach !== undefined) profileFields.skillsToTeach = skillsToTeach;
-  if (skillsToLearn !== undefined) profileFields.skillsToLearn = skillsToLearn;
-
-  try {
-    // Find the user by their ID (from the token) and update their profile
-    // 'new: true' returns the updated document
-    let user = await User.findByIdAndUpdate(
-      req.user.id,
-      { $set: profileFields },
-      { new: true }
-    ).select('-password');
-
-    res.json(user);
-
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server Error');
-  }
+  const user = await User.findByIdAndUpdate(req.user.id, { $set: fields }, { new: true, runValidators: true }).select(
+    '-password'
+  );
+  if (!user) return res.status(404).json({ msg: 'User not found' });
+  return res.json(user);
 });
 
 module.exports = router;
+module.exports.parseProfileUpdate = parseProfileUpdate;
