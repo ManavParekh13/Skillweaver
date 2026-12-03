@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import api from '../utils/api.js';
-import axios from 'axios';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext.jsx';
+import { flattenOfferings, filterOfferings, findExistingRequest } from '../utils/offerings.js';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../context/useAuth.js';
 import './Dashboard.css';
 
 // --- Helper Data (from seeder) ---
@@ -32,75 +32,35 @@ function DashboardPage() {
   const [myRequests, setMyRequests] = useState([]);
 
   useEffect(() => {
+    // Ignore responses that arrive after the user logged in/out or left the page.
+    let cancelled = false;
     const fetchAllData = async () => {
+      setLoading(true);
       try {
-        setLoading(true);
-        // We need two separate requests
-        // 1. Public request for all users (uses plain axios)
-        const usersPromise = axios.get('/api/public/users');
-        
-        // 2. Private request for *my* swaps (uses 'api' helper)
-        const swapsPromise = token ? api.get('/swaps/me') : Promise.resolve({ data: [] });
-
-        // Run them at the same time
-        const [usersRes, swapsRes] = await Promise.all([usersPromise, swapsPromise]);
-
-        // Process users into offerings (same as before)
-        const allOfferings = [];
-        usersRes.data.forEach(user => {
-          user.skillsToTeach.forEach(skillObj => {
-            allOfferings.push({
-              _id: `${user._id}_${skillObj.skill}`,
-              skill: skillObj.skill,
-              level: skillObj.level,
-              user: { 
-                _id: user._id,
-                username: user.username,
-                bio: user.bio,
-                skillsToLearn: user.skillsToLearn,
-                location: user.location 
-              }
-            });
-          });
-        });
-        setOfferings(allOfferings);
-        
-        // Save the user's personal swap requests
+        const [usersRes, swapsRes] = await Promise.all([
+          api.get('/public/users'),
+          token ? api.get('/swaps/me') : Promise.resolve({ data: [] }),
+        ]);
+        if (cancelled) return;
+        setOfferings(flattenOfferings(usersRes.data));
         setMyRequests(swapsRes.data);
-
       } catch (err) {
-        // Handle failed public data fetch
-        if (err.config && err.config.url.includes('/api/public/users')) {
-          console.error('Failed to load public users', err);
-        } else if (err.config && err.config.url.includes('/swaps/me')) {
-          console.error('Failed to load user swaps', err);
-        } else {
-          console.error('An unexpected error occurred', err);
-        }
+        if (!cancelled) console.error('Failed to load skills', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     fetchAllData();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
-  // --- Full Filtering Logic ---
-  const filteredOfferings = offerings.filter(offering => {
-    if (searchSkill && offering.skill !== searchSkill) {
-      return false;
-    }
-    if (searchLocation && offering.user.location !== searchLocation) {
-      return false;
-    }
-    if (searchLevel && offering.level !== searchLevel) {
-      return false;
-    }
-    const userTerm = searchUser.toLowerCase();
-    if (userTerm && !offering.user.username.toLowerCase().includes(userTerm)) {
-      return false;
-    }
-    
-    return true; 
+  const filteredOfferings = filterOfferings(offerings, {
+    skill: searchSkill,
+    location: searchLocation,
+    level: searchLevel,
+    user: searchUser,
   });
 
   // --- Pagination Logic ---
@@ -212,10 +172,7 @@ function SkillCard({ offering, myRequests }) {
 
   // 2. CHECK IF A REQUEST *ALREADY EXISTS* FROM PAGE LOAD
   // We check if any swap in `myRequests` matches this specific offering
-  const existingRequest = myRequests.find(swap => 
-    swap.provider === offering.user._id && 
-    swap.skillRequested === offering.skill
-  );
+  const existingRequest = findExistingRequest(myRequests, offering);
 
   const handleRequestSwap = async () => {
     const skillOffered = prompt(`What skill will you offer ${offering.user.username} in return for ${offering.skill}?`);
@@ -235,7 +192,7 @@ function SkillCard({ offering, myRequests }) {
       // navigate('/dashboard'); 
     } catch (err) {
       console.error(err);
-      alert('Failed to send swap request.');
+      alert(err.response?.data?.msg || 'Failed to send swap request.');
     }
   };
 
