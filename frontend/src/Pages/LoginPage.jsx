@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import api from '../utils/api.js';
 import { useNavigate, Link, NavLink } from 'react-router-dom'; // Import NavLink
-import { useAuth } from '../context/AuthContext.jsx';
+import { useAuth } from '../context/useAuth.js';
 import './Form.css'; // <-- 1. IMPORT YOUR NEW CSS
 
 function LoginPage() {

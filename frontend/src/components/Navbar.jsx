@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext.jsx';
+import { useAuth } from '../context/useAuth.js';
 import './Navbar.css'; 
 import logo from '../assets/logo.png'; // <-- 1. IMPORT YOUR LOGO
 

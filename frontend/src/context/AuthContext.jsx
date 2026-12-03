@@ -1,43 +1,31 @@
 // frontend/src/context/AuthContext.jsx
+import React, { useCallback, useMemo, useState } from 'react';
+import { AuthContext, TOKEN_KEY } from './auth-context.js';
 
-import React, { createContext, useState, useEffect, useContext } from 'react';
+// Read the saved token synchronously on the first render. Reading it later in a useEffect left
+// `token` null for one render, so ProtectedRoute redirected logged-in users to /login on refresh.
+function readStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
 
-// 1. Create the context
-const AuthContext = createContext(null);
+export function AuthProvider({ children }) {
+  const [token, setToken] = useState(readStoredToken);
 
-// 2. Create the provider (a component that provides the context)
-export const AuthProvider = ({ children }) => {
-  const [token, setToken] = useState(null);
-
-  // 3. Check for a token in localStorage when the app first loads
-  useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    if (storedToken) {
-      setToken(storedToken);
-    }
+  const login = useCallback((newToken) => {
+    localStorage.setItem(TOKEN_KEY, newToken);
+    setToken(newToken);
   }, []);
 
-  // 4. Login function: saves the token to state and localStorage
-  const login = (newToken) => {
-    setToken(newToken);
-    localStorage.setItem('token', newToken);
-  };
-
-  // 5. Logout function: removes the token from state and localStorage
-  const logout = () => {
+  const logout = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
     setToken(null);
-    localStorage.removeItem('token');
-  };
+  }, []);
 
-  // 6. Provide these values to all children components
-  return (
-    <AuthContext.Provider value={{ token, login, logout }}>
-      {children}
-    </AuthContext.Provider>
-  );
-};
+  const value = useMemo(() => ({ token, login, logout }), [token, login, logout]);
 
-// 7. Create a custom hook to easily use the context
-export const useAuth = () => {
-  return useContext(AuthContext);
-};
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
