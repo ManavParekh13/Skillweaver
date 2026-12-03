@@ -62,7 +62,7 @@ the API runs on another host.
 
 ## Known limitations
 
-- No automated tests yet.
+- Tests cover the API (unit + supertest against an in-memory MongoDB) and parts of the frontend; there are no end-to-end browser tests.
 - The JWT is kept in `localStorage`, which is simple but exposed to any XSS bug; an httpOnly cookie would be safer.
 - Matching is one-directional: it looks only at what you want to learn, not at whether you can teach what the other person wants.
 - There is no in-app messaging, so users cannot talk after a swap is accepted.
