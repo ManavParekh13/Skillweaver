@@ -1,72 +1,125 @@
 # SkillWeaver
 
-A peer-to-peer skill exchange platform: people list the skills they can teach and the skills they want to
-learn, get matched with others whose skills line up, and propose swaps.
+[![CI](https://github.com/ManavParekh13/Skillweaver/actions/workflows/ci.yml/badge.svg)](https://github.com/ManavParekh13/Skillweaver/actions/workflows/ci.yml)
+[![Uptime](https://github.com/ManavParekh13/Skillweaver/actions/workflows/uptime.yml/badge.svg)](https://github.com/ManavParekh13/Skillweaver/actions/workflows/uptime.yml)
+
+**Live:** <https://skillweaver.onrender.com> (frontend) · API: `https://skillweaver-api.onrender.com/api/health`
+
+> **Deployment status (3 Dec 2026):** the frontend loads, but the API service was not responding and
+> has not yet been redeployed with this code. Until it is, logging in and browsing will not work on the
+> live site. See [DEPLOYMENT.md](DEPLOYMENT.md). The API runs on Render's free plan, so **the first request
+> after a quiet spell may take about a minute** while the service wakes up.
+
+A peer-to-peer skill exchange platform: people list the skills they can teach and the skills they want
+to learn, get matched with others whose skills line up, and propose swaps.
 
 Built with the MERN stack (MongoDB, Express, React, Node.js).
 
-## Features
-
-- **Accounts**: register and log in with a hashed password (bcrypt) and a JWT session (30-day expiry).
-- **Profiles**: bio, location, skills you can teach (each with a level) and skills you want to learn.
-- **Matching**: `GET /api/matches` returns other users who teach at least one skill you want to learn.
-- **Swap requests**: send a request, then the other person can accept or reject it, and either side can mark it
-  complete. A swap moves through `pending`, `accepted` or `declined`, then `completed`.
-- **Browse**: a public user directory with filters for skill, location and level.
-
-## Tech stack
-
-| Layer | Tools |
+| Browse skills | Dashboard |
 |---|---|
-| Frontend | React 19, Vite, React Router 7, Axios |
-| Backend | Node.js, Express, Mongoose |
-| Database | MongoDB (Atlas) |
-| Auth | JWT, bcryptjs, an auth middleware on protected routes |
+| ![Browse skills](docs/screenshots/browse.png) | ![Dashboard with a swap request](docs/screenshots/dashboard.png) |
+
+![Home page](docs/screenshots/home.png)
+
+Screenshots are of the app running locally on seeded fake data.
+
+## Status
+
+| Feature | Status | Notes |
+|---|---|---|
+| Register / log in (bcrypt + JWT) | ✅ real | Input validated; JWT kept in `localStorage` (see limitations). |
+| Profiles (bio, location, skills with levels) | ✅ real | |
+| Browse skills with filters | ✅ real | Filtering happens in the browser over the full public list. |
+| Matching (`GET /api/matches`) | ✅ real | Ranked; two-way matches first. The UI does not show this list yet. |
+| Swap lifecycle (request → accept/decline → complete) | ✅ real | Rules in `api/lib/swapRules.js`, fully unit-tested. |
+| Health endpoint (`/api/health`) | ✅ real | Pings MongoDB; returns 503 when the DB is down. |
+| CI (lint, test, build) | ✅ real | GitHub Actions on every push and PR. |
+| Daily uptime check | ✅ real | `uptime.yml`, once a day until `CHECK_UNTIL`; not a keep-awake pinger. |
+| Live deployment | 🟡 partial | Frontend up; API needs redeploy after secret rotation. |
+| Demo users | 🧪 simulated | Generated with faker (`npm run seed -- --yes`); no real people. |
+| "Your Rating" on the dashboard | ❌ not built | Always shows "Not Rated". |
+| Contact form, messaging, notifications | ❌ not built | |
+
+## Architecture
+
+```
+Browser (React 19 + Vite, React Router, Axios)
+   │  HTTPS, Authorization: Bearer <JWT>
+   ▼
+Express 5 API (Render)  ── app.js: routes, CORS, errors   server.js: env check, DB connect, listen
+   │  routes/      HTTP only: load data, ask the rules, save
+   │  lib/         pure rules: swapRules.js (state machine), matching.js (ranking)
+   │  middleware/  JWT auth
+   ▼
+MongoDB Atlas (Mongoose models: User, Swap)
+```
+
+Swap states:
+
+```
+pending ──accept (provider)──▶ accepted ──complete (either side)──▶ completed
+   └────decline (provider)──▶ declined
+```
 
 ## API
 
 | Method | Endpoint | Auth | Purpose |
 |---|---|---|---|
+| GET | `/api/health` | no | `{ status, db, version, commit }` |
 | POST | `/api/auth/register` | no | Create an account |
 | POST | `/api/auth/login` | no | Log in and receive a token |
 | GET | `/api/profile/me` | yes | Get your profile |
-| PUT | `/api/profile/me` | yes | Update your profile and skills |
-| GET | `/api/matches` | yes | Users who can teach what you want to learn |
-| GET | `/api/public/users` | no | Browse users |
+| PUT | `/api/profile/me` | yes | Update bio, location and skills |
+| GET | `/api/matches` | yes | Users who can teach what you want to learn, best first |
+| GET | `/api/public/users` | no | Browse users (no emails) |
 | POST | `/api/swaps` | yes | Propose a swap |
 | GET | `/api/swaps/me` | yes | Your swaps |
-| PUT | `/api/swaps/:id/accept` | yes | Accept a swap |
-| PUT | `/api/swaps/:id/reject` | yes | Reject a swap |
-| PUT | `/api/swaps/:id/complete` | yes | Mark a swap complete |
+| PUT | `/api/swaps/:id/accept` | yes | Accept (provider only) |
+| PUT | `/api/swaps/:id/reject` | yes | Decline (provider only) |
+| PUT | `/api/swaps/:id/complete` | yes | Mark complete (either side, once accepted) |
 
 ## Run it locally
 
-You need Node.js 18+ and a MongoDB connection string (a free Atlas cluster works).
+You need Node.js 22+ and a MongoDB connection string (a free Atlas cluster works).
 
 ```bash
 # API
 cd api
-cp .env.example .env        # then fill in MONGO_URI and JWT_SECRET
+cp .env.example .env        # fill in MONGO_URI, JWT_SECRET (32+ chars) and CORS_ORIGIN
 npm install
-npm run seed                # optional: fills the database with fake users
-npm start                   # http://localhost:5000
+npm run seed -- --yes       # optional: WIPES users/swaps, adds 100 fake users + demo1/demo2@example.com
+npm run dev                 # http://localhost:5000 (npm start runs it without nodemon)
 
 # Frontend, in a second terminal
 cd frontend
 npm install
-npm run dev                 # http://localhost:5173
+npm run dev                 # http://localhost:5173, proxies /api to localhost:5000
 ```
 
-The frontend reads the API address from `VITE_API_URL` (default `/api`). Set it in `frontend/.env` when
-the API runs on another host.
+The frontend reads the API address from `VITE_API_URL` (default `/api`). Set it when the API runs on
+another host. If a required env var is missing, the API stops at startup and lists what is wrong.
+
+## Tests
+
+```bash
+cd api && npm test          # 80 tests: unit (node:test) + API tests (supertest, in-memory MongoDB)
+cd frontend && npm test     # Vitest + Testing Library
+npm run lint                # in either folder
+node api/scripts/smoke.js <api-url>   # end-to-end check against a running API
+```
+
+The API tests cover auth, profile, matches and the whole swap lifecycle, including authorization
+(user A cannot act on user B's swap), invalid transitions, swapping with yourself and racing updates.
 
 ## Known limitations
 
-- Tests cover the API (unit + supertest against an in-memory MongoDB) and parts of the frontend; there are no end-to-end browser tests.
+- The frontend tests cover auth, routing and browse filtering only; there are no end-to-end browser tests.
 - The JWT is kept in `localStorage`, which is simple but exposed to any XSS bug; an httpOnly cookie would be safer.
-- Matching is one-directional: it looks only at what you want to learn, not at whether you can teach what the other person wants.
+- No rate limiting on login or registration.
 - There is no in-app messaging, so users cannot talk after a swap is accepted.
+- Free hosting: the API sleeps when idle and takes about a minute to wake.
 
 ## What I would build next
 
-Two-way matching score, in-app chat, email notifications, and API tests for the swap state machine.
+Show ranked matches in the UI, in-app chat, email notifications, ratings after a completed swap, and
+rate limiting on auth routes.
