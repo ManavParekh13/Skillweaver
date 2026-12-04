@@ -44,3 +44,5 @@ frontend/dist
 # IDE/Editor directories
 .vscode
 .idea
+# Vercel CLI project links
+.vercel
