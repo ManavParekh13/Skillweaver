@@ -10,7 +10,8 @@
     "dev": "nodemon server.js",
     "lint": "eslint .",
     "test:unit": "node --test \"test/unit/*.test.js\"",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node scripts/smoke.js",
+    "demo-users": "node scripts/add-demo-users.js"
   },
   "keywords": [],
   "author": "",
