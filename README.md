@@ -3,12 +3,14 @@
 [![CI](https://github.com/ManavParekh13/Skillweaver/actions/workflows/ci.yml/badge.svg)](https://github.com/ManavParekh13/Skillweaver/actions/workflows/ci.yml)
 [![Uptime](https://github.com/ManavParekh13/Skillweaver/actions/workflows/uptime.yml/badge.svg)](https://github.com/ManavParekh13/Skillweaver/actions/workflows/uptime.yml)
 
-**Live:** <https://skillweaver.onrender.com> (frontend) · API: `https://skillweaver-api.onrender.com/api/health`
+**Live:** <https://skillweaver.vercel.app> · API health: <https://skillweaver-api.vercel.app/api/health>
 
-> **Deployment status (3 Dec 2026):** the frontend loads, but the API service was not responding and
-> has not yet been redeployed with this code. Until it is, logging in and browsing will not work on the
-> live site. See [DEPLOYMENT.md](DEPLOYMENT.md). The API runs on Render's free plan, so **the first request
-> after a quiet spell may take about a minute** while the service wakes up.
+Try it with the demo logins `demo1@example.com` / `demo2@example.com` (password `password123`). Their
+skills match each other, so you can request a swap with one account and accept it with the other.
+Most other profiles are fake data generated with faker.
+
+The site is a static build on Vercel's CDN and the API is a Vercel serverless function (free plan), so the
+first API request after a quiet spell can take a second or two longer while the function starts.
 
 A peer-to-peer skill exchange platform: people list the skills they can teach and the skills they want
 to learn, get matched with others whose skills line up, and propose swaps.
@@ -35,23 +37,25 @@ Screenshots are of the app running locally on seeded fake data.
 | Health endpoint (`/api/health`) | ✅ real | Pings MongoDB; returns 503 when the DB is down. |
 | CI (lint, test, build) | ✅ real | GitHub Actions on every push and PR. |
 | Daily uptime check | ✅ real | `uptime.yml`, once a day until `CHECK_UNTIL`; not a keep-awake pinger. |
-| Live deployment | 🟡 partial | Frontend up; API needs redeploy after secret rotation. |
-| Demo users | 🧪 simulated | Generated with faker (`npm run seed -- --yes`); no real people. |
+| Live deployment | ✅ real | Frontend and API on Vercel Hobby, database on MongoDB Atlas M0. Smoke-tested 5 Dec 2026. |
+| Demo users | 🧪 simulated | Faker-generated profiles plus two demo logins (`npm run demo-users`); no real people. |
 | "Your Rating" on the dashboard | ❌ not built | Always shows "Not Rated". |
 | Contact form, messaging, notifications | ❌ not built | |
 
 ## Architecture
 
 ```
-Browser (React 19 + Vite, React Router, Axios)
+Browser (React 19 + Vite, React Router, Axios), served by Vercel
    │  HTTPS, Authorization: Bearer <JWT>
    ▼
-Express 5 API (Render)  ── app.js: routes, CORS, errors   server.js: env check, DB connect, listen
+Express 5 API           ── app.js: routes, CORS, errors
+   │                        server.js: local/long-running entry (env check, DB connect, listen)
+   │                        api/index.js: Vercel serverless entry (cached DB connection)
    │  routes/      HTTP only: load data, ask the rules, save
    │  lib/         pure rules: swapRules.js (state machine), matching.js (ranking)
    │  middleware/  JWT auth
    ▼
-MongoDB Atlas (Mongoose models: User, Swap)
+MongoDB Atlas M0 (Mongoose models: User, Swap), app user limited to readWrite on `skillweaver`
 ```
 
 Swap states:
@@ -88,6 +92,7 @@ cd api
 cp .env.example .env        # fill in MONGO_URI, JWT_SECRET (32+ chars) and CORS_ORIGIN
 npm install
 npm run seed -- --yes       # optional: WIPES users/swaps, adds 100 fake users + demo1/demo2@example.com
+npm run demo-users          # or: only add the two demo logins, keep everything else
 npm run dev                 # http://localhost:5000 (npm start runs it without nodemon)
 
 # Frontend, in a second terminal
@@ -102,7 +107,7 @@ another host. If a required env var is missing, the API stops at startup and lis
 ## Tests
 
 ```bash
-cd api && npm test          # 80 tests: unit (node:test) + API tests (supertest, in-memory MongoDB)
+cd api && npm test          # 82 tests: unit (node:test) + API tests (supertest, in-memory MongoDB)
 cd frontend && npm test     # Vitest + Testing Library
 npm run lint                # in either folder
 node api/scripts/smoke.js <api-url>   # end-to-end check against a running API
@@ -117,7 +122,8 @@ The API tests cover auth, profile, matches and the whole swap lifecycle, includi
 - The JWT is kept in `localStorage`, which is simple but exposed to any XSS bug; an httpOnly cookie would be safer.
 - No rate limiting on login or registration.
 - There is no in-app messaging, so users cannot talk after a swap is accepted.
-- Free hosting: the API sleeps when idle and takes about a minute to wake.
+- Free hosting: serverless cold starts add a second or two; an Atlas M0 cluster pauses itself after 60 days
+  without connections (the daily uptime check counts as activity while it runs).
 
 ## What I would build next
 
